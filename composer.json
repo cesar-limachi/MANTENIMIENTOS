@@ -1,0 +1,24 @@
+{
+  "name": "cesar-limachi/mantenimientos",
+  "description": "Sistema de Mantenimiento de Flotas de Vehículos",
+  "type": "project",
+  "require": {},
+  "require-dev": {
+    "phpunit/phpunit": "^9.6"
+  },
+  "autoload": {
+    "classmap": [
+      "config/",
+      "models/",
+      "utils/"
+    ]
+  },
+  "autoload-dev": {
+    "classmap": [
+      "tests/"
+    ]
+  },
+  "scripts": {
+    "test": "vendor/bin/phpunit"
+  }
+}

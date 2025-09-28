@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="tests/bootstrap.php"
+         colors="true"
+         stopOnFailure="false"
+         verbose="true">
+    <testsuites>
+        <testsuite name="Mantenimiento Test Suite">
+            <directory>tests</directory>
+        </testsuite>
+    </testsuites>
+
+    <php>
+        <env name="DB_HOST" value="localhost"/>
+        <env name="DB_NAME" value="fleet_maintenance_test"/>
+        <env name="DB_USERNAME" value="root"/>
+        <env name="DB_PASSWORD" value=""/>
+        <!-- Opcional: usar DSN directamente (dejar vacío para MySQL por defecto) -->
+        <!-- <env name="DB_DSN" value="mysql:host=localhost;dbname=fleet_maintenance_test;charset=utf8mb4"/> -->
+    </php>
+
+    <coverage>
+        <include>
+            <directory suffix=".php">models</directory>
+            <directory suffix=".php">utils</directory>
+            <directory suffix=".php">config</directory>
+        </include>
+    </coverage>
+</phpunit>

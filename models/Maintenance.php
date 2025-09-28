@@ -10,6 +10,11 @@ require_once 'models/Vehicle.php';
 class Maintenance {
     private $conn;
     private $table_name = "maintenances";
+
+    // Constantes para la nueva lógica de alertas
+    private const MAINT_TYPE_OIL_CHANGE = 'Cambio aceite';
+    private const OIL_CHANGE_INTERVAL_KM = 5000;
+    private const DEFAULT_MILEAGE_ALERT_THRESHOLD = 1000;
     
     public function __construct() {
         $database = new Database();
@@ -196,13 +201,14 @@ class Maintenance {
      */
     public function getAlerts($daysAhead = 30) {
         try {
+            // Alertas estándar (por fecha y kilometraje futuro)
             $query = "SELECT m.*, v.plate, v.brand, v.model, v.mileage as current_mileage,
                              DATEDIFF(m.next_maintenance_date, CURDATE()) as days_until_maintenance,
                              (m.next_maintenance_mileage - v.mileage) as miles_until_maintenance
                       FROM " . $this->table_name . " m
                       JOIN vehicles v ON m.vehicle_id = v.id
                       WHERE (m.next_maintenance_date IS NOT NULL AND m.next_maintenance_date <= DATE_ADD(CURDATE(), INTERVAL :days_ahead DAY))
-                         OR (m.next_maintenance_mileage IS NOT NULL AND m.next_maintenance_mileage <= v.mileage + 1000)
+                         OR (m.next_maintenance_mileage IS NOT NULL AND m.next_maintenance_mileage <= v.mileage + :mileage_threshold)
                       ORDER BY 
                         CASE 
                           WHEN m.next_maintenance_date IS NOT NULL THEN m.next_maintenance_date
@@ -211,20 +217,95 @@ class Maintenance {
             
             $stmt = $this->conn->prepare($query);
             $stmt->bindParam(':days_ahead', $daysAhead);
+            $stmt->bindValue(':mileage_threshold', self::DEFAULT_MILEAGE_ALERT_THRESHOLD, PDO::PARAM_INT);
             $stmt->execute();
             
-            $alerts = $stmt->fetchAll();
+            $alerts = $stmt->fetchAll(PDO::FETCH_ASSOC);
             
-            // Procesar alertas para agregar información adicional
             foreach ($alerts as &$alert) {
                 $alert['alert_type'] = $this->determineAlertType($alert);
                 $alert['priority'] = $this->calculatePriority($alert);
+            }
+
+            // Alertas por intervalo (ej. cambio de aceite)
+            $intervalAlerts = $this->getOilChangeIntervalAlerts();
+            
+            // Combinar alertas, evitando duplicados
+            $alertIds = array_column($alerts, 'id');
+            foreach ($intervalAlerts as $iAlert) {
+                if (!in_array($iAlert['id'], $alertIds)) {
+                    $alerts[] = $iAlert;
+                }
             }
             
             return $alerts;
         } catch (PDOException $e) {
             throw new Exception("Error al obtener alertas: " . $e->getMessage());
         }
+    }
+
+    /**
+     * Obtiene alertas para mantenimientos recurrentes por intervalo de KM, como cambio de aceite.
+     * @return array Lista de alertas de intervalo
+     */
+    private function getOilChangeIntervalAlerts(): array
+    {
+        $query = "
+            SELECT 
+                v.id as vehicle_id, v.plate, v.brand, v.model, v.year, v.mileage as current_mileage,
+                last_maint.id, last_maint.type, last_maint.mileage_at_maintenance
+            FROM vehicles v
+            JOIN (
+                -- Subconsulta para encontrar el último mantenimiento de aceite para cada vehículo
+                SELECT 
+                    m1.vehicle_id, MAX(m1.maintenance_date) as max_date
+                FROM maintenances m1
+                WHERE m1.type = :maint_type
+                GROUP BY m1.vehicle_id
+            ) latest ON v.id = latest.vehicle_id
+            JOIN maintenances last_maint ON latest.vehicle_id = last_maint.vehicle_id 
+                                        AND latest.max_date = last_maint.maintenance_date
+            WHERE (v.mileage - last_maint.mileage_at_maintenance) >= ( :interval_km - :threshold_km )
+        ";
+
+        $stmt = $this->conn->prepare($query);
+        $stmt->bindValue(':maint_type', self::MAINT_TYPE_OIL_CHANGE);
+        $stmt->bindValue(':interval_km', self::OIL_CHANGE_INTERVAL_KM, PDO::PARAM_INT);
+        $stmt->bindValue(':threshold_km', self::DEFAULT_MILEAGE_ALERT_THRESHOLD, PDO::PARAM_INT);
+        $stmt->execute();
+        $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $alerts = [];
+        foreach ($results as $row) {
+            $kmSinceChange = $row['current_mileage'] - $row['mileage_at_maintenance'];
+            $milesUntil = self::OIL_CHANGE_INTERVAL_KM - $kmSinceChange;
+
+            $priority = 'low';
+            if ($milesUntil <= 200) {
+                $priority = 'high';
+            } elseif ($milesUntil <= 500) {
+                $priority = 'medium';
+            }
+
+            $alerts[] = [
+                'id' => $row['id'],
+                'vehicle_id' => $row['vehicle_id'],
+                'plate' => $row['plate'],
+                'brand' => $row['brand'],
+                'model' => $row['model'],
+                'year' => $row['year'],
+                'current_mileage' => $row['current_mileage'],
+                'type' => self::MAINT_TYPE_OIL_CHANGE,
+                'alert_type' => 'mileage_interval',
+                'priority' => $priority,
+                'days_until_maintenance' => null,
+                'miles_until_maintenance' => $milesUntil,
+                'next_maintenance_date' => null,
+                'next_maintenance_mileage' => null
+            ];
+        }
+
+        return $alerts;
     }
     
     /**
@@ -233,8 +314,8 @@ class Maintenance {
      * @return string Tipo de alerta
      */
     private function determineAlertType($alert) {
-        $isDateAlert = $alert['next_maintenance_date'] && $alert['days_until_maintenance'] <= 30;
-        $isMileageAlert = $alert['next_maintenance_mileage'] && $alert['miles_until_maintenance'] <= 1000;
+        $isDateAlert = !empty($alert['next_maintenance_date']) && $alert['days_until_maintenance'] <= 30;
+        $isMileageAlert = !empty($alert['next_maintenance_mileage']) && $alert['miles_until_maintenance'] <= self::DEFAULT_MILEAGE_ALERT_THRESHOLD;
         
         if ($isDateAlert && $isMileageAlert) {
             return 'both';
@@ -244,7 +325,7 @@ class Maintenance {
             return 'mileage';
         }
         
-        return 'none';
+        return 'none'; // No debería ocurrir si la query es correcta
     }
     
     /**
@@ -253,8 +334,8 @@ class Maintenance {
      * @return string Prioridad (high, medium, low)
      */
     private function calculatePriority($alert) {
-        $daysUntil = $alert['days_until_maintenance'] ?? 999;
-        $milesUntil = $alert['miles_until_maintenance'] ?? 999;
+        $daysUntil = $alert['days_until_maintenance'] ?? 9999;
+        $milesUntil = $alert['miles_until_maintenance'] ?? 9999;
         
         if ($daysUntil <= 7 || $milesUntil <= 200) {
             return 'high';

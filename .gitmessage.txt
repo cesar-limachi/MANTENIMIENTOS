@@ -1,0 +1,9 @@
+# Título (máx. 72):
+# tipo(scope opcional): descripción breve
+
+# Cuerpo (opcional):
+# Qué y por qué del cambio. Incluye contexto, decisiones y riesgos.
+
+# Footer (opcional):
+# Referencias a issues, breaking changes, etc.
+

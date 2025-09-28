@@ -1,0 +1,55 @@
+# Nombre del workflow que aparecerá en la pestaña "Actions" de GitHub
+name: CI/CD Pipeline
+
+# Configuración de los disparadores (triggers)
+on:
+  push:
+    branches:
+      - develop   # Se activa en push a 'develop'
+      - release   # Se activa en push a 'release'
+
+jobs:
+  # --- JOB 1: Ejecutar pruebas unitarias ---
+  test:
+    runs-on: ubuntu-latest # Usar un runner de Ubuntu
+    steps:
+      # 1. Descargar el código del repositorio
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # 2. Configurar el entorno de PHP
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1' # Asegúrate de que coincida con la versión de tu proyecto
+          extensions: mbstring, xml, ctype, iconv, pdo, pdo_sqlite # Extensiones comunes
+          coverage: none # No necesitamos reportes de cobertura por ahora
+
+      # 3. Instalar dependencias con Composer
+      - name: Install Composer dependencies
+        run: composer install --no-progress --prefer-dist --optimize-autoloader
+
+      # 4. Ejecutar las pruebas con PHPUnit
+      - name: Run unit tests
+        run: vendor/bin/phpunit --configuration phpunit.xml
+
+  # --- JOB 2: Desplegar en el servidor ---
+  deploy:
+    runs-on: ubuntu-latest
+    needs: test # <-- Dependencia: Este job solo corre si 'test' fue exitoso
+    # Condición: Este job solo se ejecuta si la rama es 'release'
+    if: github.ref == 'refs/heads/release'
+    steps:
+      # 1. Descargar el código del repositorio
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # 2. Desplegar en el servidor (usando Heroku como ejemplo)
+      - name: Deploy to Heroku
+        uses: akhileshns/heroku-deploy@v3.12.12
+        with:
+          heroku_api_key: ${{ secrets.HEROKU_API_KEY }}
+          heroku_app_name: ${{ secrets.HEROKU_APP_NAME }}
+          heroku_email: ${{ secrets.HEROKU_EMAIL }}
+        # NOTA: Debes configurar los secrets HEROKU_API_KEY, HEROKU_APP_NAME y HEROKU_EMAIL
+        # en tu repositorio de GitHub en: Settings > Secrets and variables > Actions

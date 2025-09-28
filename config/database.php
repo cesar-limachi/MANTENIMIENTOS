@@ -19,16 +19,36 @@ class Database {
         $this->conn = null;
         
         try {
-            $this->conn = new PDO(
-                "mysql:host=" . $this->host . ";dbname=" . $this->db_name . ";charset=utf8mb4",
-                $this->username,
-                $this->password,
-                [
-                    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                    PDO::ATTR_EMULATE_PREPARES => false
-                ]
-            );
+            // Permitir configuración vía variables de entorno (útil para pruebas)
+            $dsn = getenv('DB_DSN') ?: null;
+            $host = getenv('DB_HOST') ?: $this->host;
+            $db   = getenv('DB_NAME') ?: $this->db_name;
+            $user = getenv('DB_USERNAME') ?: $this->username;
+            $pass = getenv('DB_PASSWORD') ?: $this->password;
+
+            if ($dsn) {
+                $this->conn = new PDO(
+                    $dsn,
+                    $user,
+                    $pass,
+                    [
+                        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                        PDO::ATTR_EMULATE_PREPARES => false
+                    ]
+                );
+            } else {
+                $this->conn = new PDO(
+                    "mysql:host=" . $host . ";dbname=" . $db . ";charset=utf8mb4",
+                    $user,
+                    $pass,
+                    [
+                        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                        PDO::ATTR_EMULATE_PREPARES => false
+                    ]
+                );
+            }
         } catch(PDOException $exception) {
             throw new Exception("Error de conexión: " . $exception->getMessage());
         }
